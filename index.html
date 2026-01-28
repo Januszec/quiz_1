@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Quiz Słówka 2.4</title>
+<style>
+body { font-family: Arial, sans-serif; max-width: 700px; margin: 50px auto; text-align: center; background:#fff; color:#000; transition: background 0.3s, color 0.3s;}
+body.dark { background:#121212; color:#eee; }
+body.dark input, body.dark select, body.dark button { background:#222; color:#eee; border:1px solid #555; }
+body.dark .word { border:1px solid #555; }
+.hidden { display: none; }
+.word { font-size: 28px; margin: 20px 0; padding: 8px; border-radius: 5px; transition: background 0.3s; }
+input, select { padding: 8px; font-size: 18px; width: 80%; margin-top: 8px; }
+button { padding: 10px 20px; font-size: 18px; margin: 6px; cursor: pointer; }
+.stats { margin-top: 20px; font-size: 18px; text-align: left; }
+.wrong-word { color: red; }
+.correct-word { color: green; }
+</style>
+</head>
+<body>
+
+<h1>Quiz Słówka 2.4</h1>
+
+<div id="start-screen">
+  <p>Wybierz lekcję:</p>
+  <select id="lessonSelect">
+    <option value="lesson1.json">Lekcja 1</option>
+    <option value="lesson2.json">Lekcja 2</option>
+  </select>
+  <br>
+
+  <p>Lub załaduj własną lekcję (plik JSON):</p>
+  <input type="file" id="importFile" accept=".json">
+  <button onclick="importLesson()">Załaduj plik</button>
+
+  <p>Wybierz tryb nauki:</p>
+  <button onclick="showTimeInput()">Z limitem czasu</button>
+  <button onclick="showQuestionInput()">Na określoną liczbę pytań</button>
+
+  <div id="time-input" class="hidden">
+    <p>Podaj limit czasu (sekundy):</p>
+    <input type="number" id="numSeconds" min="5" value="60">
+    <button onclick="startQuiz({mode:'time'})">Start</button>
+  </div>
+
+  <div id="question-input" class="hidden">
+    <p>Podaj liczbę pytań:</p>
+    <input type="number" id="numQuestions" min="1" value="10">
+    <button onclick="startQuiz({mode:'questions'})">Start</button>
+  </div>
+
+  <p>Motyw:</p>
+  <button onclick="toggleTheme()">Przełącz motyw jasny/ciemny</button>
+</div>
+
+<div id="quiz-screen" class="hidden">
+  <div class="word" id="word">...</div>
+  <p id="hint">Tłumaczenie na: ...</p>
+  <input type="text" id="answer" placeholder="Wpisz tłumaczenie...">
+  <br>
+  <button onclick="checkAnswer()">Sprawdź</button>
+  <button onclick="skipWord()">Pomiń</button>
+  <button onclick="playAudio()">🔊 Odtwórz wymowę</button>
+  <button onclick="goToStart()" style="background:#f0ad4e;">Wróć do startu</button>
+  <div class="stats">
+    <p id="timer-container">Czas: <span id="timer">60</span> s</p>
+    <p>Prawidłowe: <span id="rightCount">0</span></p>
+    <p>Błędne: <span id="wrongCount">0</span></p>
+    <p id="remaining-container">Pozostałe pytania: <span id="remaining">0</span></p>
+  </div>
+</div>
+
+<div id="stats-screen" class="hidden">
+  <h2>Statystyki quizu</h2>
+  <p>Prawidłowe odpowiedzi: <span id="stat-right">0</span></p>
+  <p>Błędne odpowiedzi: <span id="stat-wrong">0</span></p>
+  <h3>Błędne słówka:</h3>
+  <ul id="wrongWordsList"></ul>
+  <h3>Historia wszystkich quizów:</h3>
+  <ul id="historyList"></ul>
+  <button onclick="restartQuiz()">Restart Quizu</button>
+</div>
+
+<script>
+let words = [];
+let right=0, wrong=0, remaining=0;
+let current={}, reverse=false;
+let wrongWords=[];
+let quizHistory = JSON.parse(localStorage.getItem('quizHistory') || "[]");
+let wordScores = JSON.parse(localStorage.getItem('wordScores') || "{}");
+let timerInterval, useTimer=false, totalTime=0;
+let totalQuestions=0;
+
+// ————— Funkcje UI
+function showTimeInput() { document.getElementById("time-input").classList.remove("hidden"); document.getElementById("question-input").classList.add("hidden"); }
+function showQuestionInput() { document.getElementById("question-input").classList.remove("hidden"); document.getElementById("time-input").classList.add("hidden"); }
+
+// ————— Import pliku JSON
+function importLesson() {
+  const fileInput = document.getElementById('importFile');
+  if(fileInput.files.length===0) return alert("Wybierz plik JSON!");
+  const file = fileInput.files[0];
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      words = JSON.parse(e.target.result);
+      words.forEach(w => { if(!wordScores[w[0]]) wordScores[w[0]] = 0; });
+      localStorage.setItem("wordScores", JSON.stringify(wordScores));
+      alert("Lekcja załadowana!");
+    } catch(err) {
+      alert("Błąd w pliku JSON: "+err);
+    }
+  };
+  reader.readAsText(file);
+}
+
+// ————— Dark mode
+function toggleTheme() {
+  document.body.classList.toggle("dark");
+  localStorage.setItem("theme", document.body.classList.contains("dark") ? "dark" : "light");
+}
+if(localStorage.getItem("theme")==="dark") document.body.classList.add("dark");
+
+// ————— Quiz logika
+async function loadLesson(file) {
+  try {
+    const res = await fetch("lessons/"+file);
+    words = await res.json();
+    words.forEach(w => { if(!wordScores[w[0]]) wordScores[w[0]] = 0; });
+    localStorage.setItem("wordScores", JSON.stringify(wordScores));
+  } catch(e) {
+    console.log("Błąd wczytywania lekcji: "+e);
+  }
+}
+
+function pickWord() {
+  let pool=[];
+  words.forEach(w => {
+    let weight = 1 + Math.max(0, 3 - wordScores[w[0]]);
+    for(let i=0;i<weight;i++) pool.push(w);
+  });
+  current = pool[Math.floor(Math.random()*pool.length)];
+  reverse = Math.random()<0.5;
+  const div = document.getElementById("word");
+  div.style.backgroundColor="";
+  div.textContent = reverse? current[1] : current[0];
+  document.getElementById("hint").textContent = "Tłumaczenie na: "+(reverse?"angielski":"polski");
+  document.getElementById("answer").value="";
+}
+
+function updateStats() {
+  document.getElementById("rightCount").textContent = right;
+  document.getElementById("wrongCount").textContent = wrong;
+  if(!useTimer) document.getElementById("remaining").textContent = remaining;
+}
+
+function checkAnswer() {
+  const user = document.getElementById("answer").value.trim().toLowerCase();
+  const correct = reverse? current[0].toLowerCase() : current[1].toLowerCase();
+  const div = document.getElementById("word");
+  if(user===correct) {
+    right++; wordScores[current[0]]++;
+    div.style.backgroundColor = "lightgreen";
+  } else {
+    wrong++; wordScores[current[0]] = Math.max(0, wordScores[current[0]]-1);
+    wrongWords.push(reverse? `${current[1]} → ${current[0]}` : `${current[0]} → ${current[1]}`);
+    div.style.backgroundColor = "salmon";
+  }
+  localStorage.setItem("wordScores", JSON.stringify(wordScores));
+  updateStats();
+  if(!useTimer) { remaining--; if(remaining<=0) return setTimeout(endQuiz,500); }
+  setTimeout(pickWord,500);
+}
+
+function skipWord() {
+  wrong++; wordScores[current[0]] = Math.max(0, wordScores[current[0]]-1);
+  wrongWords.push(reverse? `${current[1]} → ${current[0]}` : `${current[0]} → ${current[1]}`);
+  localStorage.setItem("wordScores", JSON.stringify(wordScores));
+  updateStats();
+  if(!useTimer) { remaining--; if(remaining<=0) return setTimeout(endQuiz,500); }
+  setTimeout(pickWord,500);
+}
+
+function tick() { totalTime--; document.getElementById("timer").textContent = totalTime; if(totalTime<=0) endQuiz(); }
+function playAudio() { const text = reverse? current[1] : current[0]; const utter = new SpeechSynthesisUtterance(text); utter.lang = reverse? "pl-PL":"en-GB"; speechSynthesis.speak(utter); }
+
+function endQuiz() {
+  if(timerInterval) clearInterval(timerInterval);
+  document.getElementById("quiz-screen").classList.add("hidden");
+  document.getElementById("stats-screen").classList.remove("hidden");
+
+  document.getElementById("stat-right").textContent = right;
+  document.getElementById("stat-wrong").textContent = wrong;
+
+  const list = document.getElementById("wrongWordsList");
+  list.innerHTML="";
+  wrongWords.forEach(w => { const li=document.createElement("li"); li.textContent=w; list.appendChild(li); });
+
+  const res = { date: new Date().toLocaleString(), right, wrong, wrongWords };
+  quizHistory.push(res);
+  localStorage.setItem("quizHistory", JSON.stringify(quizHistory));
+
+  const historyList = document.getElementById("historyList");
+  historyList.innerHTML="";
+  quizHistory.slice().reverse().forEach(q => {
+    const li=document.createElement("li");
+    li.textContent = `[${q.date}] P: ${q.right}, B: ${q.wrong}`;
+    historyList.appendChild(li);
+  });
+}
+
+function goToStart() {
+  if(timerInterval) clearInterval(timerInterval);
+  right=0; wrong=0; remaining=0; totalTime=0; wrongWords=[];
+  document.getElementById("quiz-screen").classList.add("hidden");
+  document.getElementById("stats-screen").classList.add("hidden");
+  document.getElementById("start-screen").classList.remove("hidden");
+  document.getElementById("time-input").classList.add("hidden");
+  document.getElementById("question-input").classList.add("hidden");
+}
+
+async function startQuiz(options) {
+  await loadLesson(document.getElementById("lessonSelect").value);
+  document.getElementById("start-screen").classList.add("hidden");
+  document.getElementById("quiz-screen").classList.remove("hidden");
+  wrongWords=[]; right=0; wrong=0;
+
+  if(options.mode==="time") {
+    useTimer=true;
+    totalTime = parseInt(document.getElementById("numSeconds").value)||60;
+    document.getElementById("timer-container").style.display="block";
+    document.getElementById("remaining-container").style.display="none";
+    document.getElementById("timer").textContent=totalTime;
+    timerInterval=setInterval(tick,1000);
+  } else {
+    useTimer=false;
+    totalQuestions = parseInt(document.getElementById("numQuestions").value)||10;
+    remaining = totalQuestions;
+    document.getElementById("timer-container").style.display="none";
+    document.getElementById("remaining-container").style.display="block";
+    document.getElementById("remaining").textContent=remaining;
+  }
+
+  updateStats(); pickWord();
+}
+
+function restartQuiz() { goToStart(); }
+</script>
+
+</body>
+</html>
