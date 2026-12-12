@@ -33,6 +33,12 @@ button { padding: 10px 20px; font-size: 18px; margin: 6px; cursor: pointer; }
   <input type="file" id="importFile" accept=".json">
   <button onclick="importLesson()">Załaduj plik</button>
 
+  <p>W jakim języku chcesz wpisywać odpowiedzi?</p>
+  <select id="answerLanguage">
+    <option value="pl">Po polsku (wyświetlaj angielskie słówko)</option>
+    <option value="en">Po angielsku (wyświetlaj polskie słówko)</option>
+  </select>
+
   <p>Wybierz tryb nauki:</p>
   <button onclick="showTimeInput()">Z limitem czasu</button>
   <button onclick="showQuestionInput()">Na określoną liczbę pytań</button>
@@ -140,7 +146,7 @@ function pickWord() {
     for(let i=0;i<weight;i++) pool.push(w);
   });
   current = pool[Math.floor(Math.random()*pool.length)];
-  reverse = Math.random()<0.5;
+  reverse = document.getElementById("answerLanguage").value === "en";
   const div = document.getElementById("word");
   div.style.backgroundColor="";
   div.textContent = reverse? current[1] : current[0];
